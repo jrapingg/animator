@@ -126,6 +126,84 @@ export function clearPlay() {
   if (sketchPen) sketchPen.down = false;
 }
 
+// The strokes on the sketch page, as a draw program. An empty page is "".
+// Mirrored copies are baked into the curves, and each stroke is timed after
+// the one before it so saving the page plays it back as an animation.
+export function sketchProgram() {
+  const curves = [];
+  const colors = [];
+  for (const stroke of sketchStrokes) {
+    if (!stroke.pts || stroke.pts.length < 4) continue;
+    const sampled = samplePairs(stroke.pts, 48);
+    const copies = stroke.copies === 4 || stroke.copies === 6 || stroke.copies === 8
+      ? stroke.copies
+      : 1;
+    const color = stroke.color === "rainbow"
+      ? rainbowHex(stroke.pts[0] + stroke.pts[1])
+      : stroke.color;
+    for (let k = 0; k < copies; k++) {
+      const turned = rotatePairs(sampled, (k * Math.PI * 2) / copies);
+      curves.push({ pts: turned, width: stroke.width || 2 });
+      colors.push(color || "#f4f0ff");
+    }
+  }
+  if (curves.length === 0) return "";
+  const lines = curves.map((curve, i) => {
+    const start = i * 6;
+    const points = pairText(curve.pts);
+    return `    Path(Curve([${points}]), ${start}, ${start + 8}, ${gleamInt(curve.width)}),`;
+  });
+  return (
+    `// palette: ${colors.join(" ")}\n` +
+    "fn draw(shape_slider: Int) -> List(Path) {\n" +
+    "  [\n" +
+    lines.join("\n") +
+    "\n  ]\n}\n"
+  );
+}
+
+function gleamInt(n) {
+  const rounded = Math.round(n);
+  return rounded < 0 ? `0 - ${-rounded}` : String(rounded);
+}
+
+function pairText(flat) {
+  const parts = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    parts.push(`Point(${gleamInt(flat[i])}, ${gleamInt(flat[i + 1])})`);
+  }
+  return parts.join(", ");
+}
+
+function samplePairs(flat, maxPts) {
+  const n = Math.floor(flat.length / 2);
+  if (n <= maxPts) return flat.slice(0, n * 2);
+  const out = [];
+  for (let i = 0; i < maxPts; i++) {
+    const idx = Math.round((i * (n - 1)) / (maxPts - 1));
+    out.push(flat[idx * 2], flat[idx * 2 + 1]);
+  }
+  return out;
+}
+
+function rotatePairs(flat, angle) {
+  if (angle === 0) return flat;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const out = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    const x = flat[i];
+    const y = flat[i + 1];
+    out.push(x * c - y * s, x * s + y * c);
+  }
+  return out;
+}
+
+function rainbowHex(seed) {
+  const stops = ["#ff5b6e", "#ffb020", "#ffe14a", "#3ddec0", "#6eb6ff", "#c084fc"];
+  return stops[Math.abs(Math.round(seed)) % stops.length];
+}
+
 export function setActivity(name) {
   mode = name === "race" || name === "sketch" || name === "bloom" ? name : "draw";
   if (mode === "race") beginRace();

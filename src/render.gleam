@@ -61,6 +61,10 @@ pub fn set_brush(width: Int) -> Nil
 @external(javascript, "./canvas.mjs", "clearPlay")
 pub fn clear_play() -> Nil
 
+/// The sketch page as a draw program, or "" when nothing has been drawn.
+@external(javascript, "./canvas.mjs", "sketchProgram")
+pub fn sketch_program() -> String
+
 pub fn render_path(path: Path, color: String) -> RenderPath {
   RenderPath(
     outline(path.shape),

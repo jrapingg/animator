@@ -37,6 +37,9 @@ pub const include_video_in_gallery = False
 
 const default_code = "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
 
+// A new drawing starts as an empty page on the sketch canvas, not a line.
+const blank_code = "fn draw(shape_slider: Int) -> List(Path) {\n  []\n}\n"
+
 // Shape values the examples divide by small integers, so 0..100 covers them.
 const shape_min = 0
 
@@ -108,6 +111,7 @@ pub type Msg {
   SetFolds(Int)
   SetBrush(Int)
   ClearPlay
+  SaveSketch
 
   // Layout controls
   ToggleCode
@@ -171,7 +175,7 @@ fn show_paths(
   paths: List(Path),
   restart: Bool,
 ) -> #(Model, Effect(Msg)) {
-  let drawn = list.map(paths, fn(path) { render.render_path(path, "#f4f0ff") })
+  let drawn = color_paths(paths, palette_colors(model.source))
   #(
     Model(..model, output: ""),
     effect.from(fn(_) {
@@ -182,6 +186,34 @@ fn show_paths(
       render.set_drawing(drawn)
     }),
   )
+}
+
+// A saved sketch records one colour per curve on its first line. Every other
+// drawing uses the ordinary ink.
+fn palette_colors(source: String) -> List(String) {
+  case string.split(source, "// palette:") {
+    [_, rest] ->
+      case string.split(rest, "\n") {
+        [line, ..] ->
+          string.split(string.trim(line), " ")
+          |> list.filter(fn(color) { color != "" })
+        _ -> []
+      }
+    _ -> []
+  }
+}
+
+fn color_paths(paths: List(Path), colors: List(String)) -> List(render.RenderPath) {
+  case paths {
+    [] -> []
+    [path, ..rest] -> {
+      let #(color, colors) = case colors {
+        [color, ..rest_colors] -> #(color, rest_colors)
+        [] -> #("#f4f0ff", [])
+      }
+      [render.render_path(path, color), ..color_paths(rest, colors)]
+    }
+  }
 }
 
 fn remember_source(model: Model, text: String) -> Model {
@@ -200,6 +232,21 @@ fn open_saved(
   name: String,
   restart: Bool,
 ) -> #(Model, Effect(Msg)) {
+  open_named(model, name, "draw", restart)
+}
+
+// A new drawing opens the sketch page. Its name is already in the menu, and
+// Save turns whatever was drawn into the program that plays back later.
+fn open_sketch(model: Model, name: String) -> #(Model, Effect(Msg)) {
+  open_named(model, name, "sketch", False)
+}
+
+fn open_named(
+  model: Model,
+  name: String,
+  activity: String,
+  restart: Bool,
+) -> #(Model, Effect(Msg)) {
   case list.find(model.drawings, fn(drawing) { drawing.name == name }) {
     Ok(drawing) -> {
       let model =
@@ -208,14 +255,17 @@ fn open_saved(
           open_name: drawing.name,
           source: drawing.source,
           menu_epoch: model.menu_epoch + 1,
-          activity: "draw",
+          activity: activity,
         )
-      let #(model, draw_effect) = draw_current(model, restart)
+      let #(model, draw_effect) = case activity == "draw" {
+        True -> draw_current(model, restart)
+        False -> #(model, effect.none())
+      }
       #(
         model,
         effect.batch([
           editor.mount(drawing.source, SetCode),
-          effect.from(fn(_) { render.set_activity("draw") }),
+          effect.from(fn(_) { render.set_activity(activity) }),
           draw_effect,
           persist(model),
         ]),
@@ -273,6 +323,27 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     ClearPlay -> #(model, effect.from(fn(_) { render.clear_play() }))
 
+    // Keep the sketch under the name already in the menu, then play it.
+    SaveSketch -> {
+      let source = render.sketch_program()
+      case source == "" {
+        True -> #(model, effect.none())
+        False -> {
+          let model = remember_source(Model(..model, activity: "draw"), source)
+          let #(model, draw_effect) = draw_current(model, True)
+          #(
+            model,
+            effect.batch([
+              editor.mount(source, SetCode),
+              effect.from(fn(_) { render.set_activity("draw") }),
+              draw_effect,
+              persist(model),
+            ]),
+          )
+        }
+      }
+    }
+
     Restore(drawings, open_name) -> {
       let model =
         Model(
@@ -298,7 +369,10 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       // under the menu, and that re-render can report the same choice while
       // the edit is still being read. Choosing it from a game does leave the
       // game and show the drawing.
-      case value == model.open_name && model.activity == "draw" {
+      case
+        value == model.open_name
+        && { model.activity == "draw" || model.activity == "sketch" }
+      {
         True -> #(model, effect.none())
         False ->
           case value == new_drawing {
@@ -325,13 +399,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
             Error(Nil) -> {
               let drawings =
                 list.append(model.drawings, [
-                  Drawing(name: name, source: default_code),
+                  Drawing(name: name, source: blank_code),
                 ])
-              open_saved(
-                Model(..model, drawings: drawings),
-                name,
-                True,
-              )
+              open_sketch(Model(..model, drawings: drawings), name)
             }
           }
       }
@@ -578,6 +648,19 @@ fn play_tools(model: Model) -> Element(Msg) {
                 choice(model.brush, 12, "Bold", SetBrush(12)),
               ]),
             ])
+          False -> element.none()
+        },
+        case model.activity == "sketch" && string.trim(model.source) == string.trim(blank_code) {
+          True ->
+            html.button(
+              [
+                attr.class("mode-btn"),
+                attr.attribute("type", "button"),
+                attr.attribute("title", "Keep this sketch and play it"),
+                event.on_click(SaveSketch),
+              ],
+              [html.text("Save drawing")],
+            )
           False -> element.none()
         },
         html.button(
