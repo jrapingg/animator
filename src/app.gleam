@@ -491,7 +491,8 @@ pub fn view(model: Model) -> Element(Msg) {
   // mounted CodeMirror editor keeps its state across show/hide.
   html.div([attr.class(app_class)], [
     html.div([attr.class("code-col")], [
-      editor.view_panel(ToggleCode, view_controls(model)),
+      editor.view_panel(ToggleCode),
+      view_controls(model),
     ]),
     view_anim(model),
   ])

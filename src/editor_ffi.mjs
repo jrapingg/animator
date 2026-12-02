@@ -187,7 +187,17 @@ export function mountEditor(initialText, onChange) {
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
         cmView = CM.create(el, initialText, (t) => {
-          if (cmOnChange) cmOnChange(t);
+          // Ignore a menu change caused by this edit. A prompt opened while
+          // the check is still inside the edit destroys the page. The drawing
+          // itself is sent before this returns.
+          globalThis.__animatorEditing = (globalThis.__animatorEditing || 0) + 1;
+          try {
+            if (cmOnChange) cmOnChange(t);
+          } finally {
+            queueMicrotask(() => {
+              globalThis.__animatorEditing -= 1;
+            });
+          }
         });
       })
       .catch((e) => console.error("CodeMirror failed to load:", e));

@@ -28,7 +28,7 @@ pub fn mount(text: String, on_change: fn(String) -> msg) -> Effect(msg) {
 /// The code panel that sits beside the drawing: the live editor and a reference
 /// of the built-in inputs and functions. The latest code that runs is rendered
 /// continuously, so there is no explicit apply step.
-pub fn view_panel(on_collapse: msg, tools: Element(msg)) -> Element(msg) {
+pub fn view_panel(on_collapse: msg) -> Element(msg) {
   html.div([attr.class("code-panel")], [
     html.div([attr.class("code-header")], [
       html.span([attr.class("code-title")], [html.text("draw code")]),
@@ -54,7 +54,6 @@ pub fn view_panel(on_collapse: msg, tools: Element(msg)) -> Element(msg) {
         "",
       ),
     ]),
-    tools,
     view_reference_panel(),
   ])
 }
