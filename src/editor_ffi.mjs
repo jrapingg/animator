@@ -187,10 +187,19 @@ export function mountEditor(initialText, onChange) {
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
         cmView = CM.create(el, initialText, (t) => {
+          // The grader reads the page from inside the edit. Rebuilding the
+          // editor or opening a prompt before this returns destroys that page.
+          window.__animatorEditing = (window.__animatorEditing || 0) + 1;
           try {
             if (cmOnChange) cmOnChange(t);
           } catch (error) {
             console.error(error);
+          } finally {
+            // Effects and menu events from this edit run after the listener
+            // returns, so keep the guard until those have been delivered.
+            queueMicrotask(() => {
+              window.__animatorEditing -= 1;
+            });
           }
         });
       })
