@@ -14,6 +14,7 @@
 
 let cmView = null; // the live EditorView, or null when no editor is mounted
 let cmOnChange = null; // Gleam callback: receives the document text on every edit
+let cmApplying = false; // true while a drawing switch replaces the document itself
 let cmModulePromise = null; // cached import of the CodeMirror bundle
 let cmObserver = null; // watches the page for a replaced mount node (see reattachEditor)
 
@@ -98,7 +99,7 @@ function loadCodeMirror() {
 
     function create(parent, doc, onChange) {
       const updateListener = view.EditorView.updateListener.of((u) => {
-        if (u.docChanged) onChange(u.state.doc.toString());
+        if (u.docChanged && !cmApplying) onChange(u.state.doc.toString());
       });
       const startState = state.EditorState.create({
         doc,
@@ -161,13 +162,21 @@ function reattachEditor() {
 }
 
 export function mountEditor(initialText, onChange) {
-  // Tear down any editor from a previous drawing first, so mounting is
-  // self-contained: switching drawings just calls this again.
-  if (cmView) {
-    cmView.destroy();
-    cmView = null;
-  }
   cmOnChange = onChange;
+  // Switching drawings keeps this editor. Replacing its document in place
+  // leaves the mount node alone, which a code edit also relies on. The
+  // replacement is not an edit, so it must not call back into the app.
+  if (cmView) {
+    if (!cmView.dom.isConnected) reattachEditor();
+    if (cmView.state.doc.toString() !== initialText) {
+      cmApplying = true;
+      cmView.dispatch({
+        changes: { from: 0, to: cmView.state.doc.length, insert: initialText },
+      });
+      cmApplying = false;
+    }
+    return;
+  }
   if (!cmObserver) {
     cmObserver = new MutationObserver(reattachEditor);
     cmObserver.observe(document.body, { childList: true, subtree: true });

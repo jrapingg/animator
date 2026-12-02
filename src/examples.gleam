@@ -94,3 +94,110 @@ fn branch(p: Point, d: Point, level: Int, depth: Int) -> List(Path) {
 ",
   ),
 ]
+
+// Early copies of fan and star were a single short line. A saved drawing is
+// replaced only when its source is still that exact stub.
+pub const replacements = [
+  #(
+    "fan",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  [Path(Line(Point(0, 0), Point(15, shape_slider)), 0, 20, 3)]
+}",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  let n = 24 + shape_slider / 4
+  list.flatten([
+    rays(0, n, 360, 0, 3),
+    rays(0, n / 2, 210, 6, 2),
+    [
+      Path(Circle(Point(0, 0), 48), 0, 10, 4),
+      Path(Circle(Point(0, 0), 150), 8, 22, 2),
+      Path(Circle(Point(0, 0), 300), 16, 34, 2),
+      Path(Polygon([
+        Point(0, 0 - 36),
+        Point(36, 0),
+        Point(0, 36),
+        Point(0 - 36, 0),
+      ]), 4, 16, 3),
+    ],
+  ])
+}
+
+fn rays(i: Int, n: Int, reach: Int, spin: Int, thick: Int) -> List(Path) {
+  case i >= n {
+    True -> []
+    False -> {
+      let a = spin + i * 360 / n
+      let x = reach * cos(a) / 1000
+      let y = reach * sin(a) / 1000
+      let t = i
+      [
+        Path(Line(Point(0, 0), Point(x, y)), t, t + 2, thick),
+        Path(Circle(Point(x, y), reach / 22), t, t + 3, 2),
+        ..rays(i + 1, n, reach, spin, thick)
+      ]
+    }
+  }
+}",
+  ),
+  #(
+    "star",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  [Path(Line(Point(0, 0), Point(80, shape_slider)), 0, 20, 3)]
+}",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  let r = 180 + shape_slider
+  list.flatten([
+    [
+      Path(Circle(Point(0, 0), r), 0, 18, 2),
+      Path(Circle(Point(0, 0), r * 6 / 10), 10, 24, 2),
+      Path(Curve([
+        star_pt(0, r, 0, 0),
+        star_pt(2, r, 0, 0),
+        star_pt(4, r, 0, 0),
+        star_pt(1, r, 0, 0),
+        star_pt(3, r, 0, 0),
+        star_pt(0, r, 0, 0),
+      ]), 12, 48, 4),
+      Path(Polygon([
+        star_pt(0, r * 4 / 10, 0, 0),
+        star_pt(1, r * 4 / 10, 0, 0),
+        star_pt(2, r * 4 / 10, 0, 0),
+        star_pt(3, r * 4 / 10, 0, 0),
+        star_pt(4, r * 4 / 10, 0, 0),
+      ]), 36, 56, 3),
+    ],
+    tips(0, r),
+  ])
+}
+
+fn tips(i: Int, r: Int) -> List(Path) {
+  case i >= 5 {
+    True -> []
+    False -> {
+      let a = 0 - 90 + i * 72
+      let cx = r * cos(a) / 1000
+      let cy = r * sin(a) / 1000
+      let s = r / 5
+      let t = 48 + i * 8
+      [
+        Path(Curve([
+          star_pt(0, s, cx, cy),
+          star_pt(2, s, cx, cy),
+          star_pt(4, s, cx, cy),
+          star_pt(1, s, cx, cy),
+          star_pt(3, s, cx, cy),
+          star_pt(0, s, cx, cy),
+        ]), t, t + 10, 2),
+        Path(Circle(Point(cx, cy), s / 4), t, t + 6, 2),
+        ..tips(i + 1, r)
+      ]
+    }
+  }
+}
+
+fn star_pt(k: Int, r: Int, cx: Int, cy: Int) -> Point {
+  let a = 0 - 90 + k * 72
+  Point(cx + r * cos(a) / 1000, cy + r * sin(a) / 1000)
+}",
+  ),
+]

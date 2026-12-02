@@ -208,12 +208,14 @@ fn open_saved(
           open_name: drawing.name,
           source: drawing.source,
           menu_epoch: model.menu_epoch + 1,
+          activity: "draw",
         )
       let #(model, draw_effect) = draw_current(model, restart)
       #(
         model,
         effect.batch([
           editor.mount(drawing.source, SetCode),
+          effect.from(fn(_) { render.set_activity("draw") }),
           draw_effect,
           persist(model),
         ]),
@@ -291,10 +293,12 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     SelectDrawing(value) ->
-      // Choosing the drawing that is already open must not remount the editor.
-      // A code edit updates the source line under the menu, and that re-render
-      // can report the same choice while the edit is still being read.
-      case value == model.open_name {
+      // Choosing the drawing that is already open must not remount the editor
+      // while that drawing is on screen. A code edit updates the source line
+      // under the menu, and that re-render can report the same choice while
+      // the edit is still being read. Choosing it from a game does leave the
+      // game and show the drawing.
+      case value == model.open_name && model.activity == "draw" {
         True -> #(model, effect.none())
         False ->
           case value == new_drawing {
@@ -368,6 +372,21 @@ fn starter_library() -> #(List(Drawing), String) {
   }
 }
 
+// Replace a saved fan or star only when it is still the one-line stub.
+fn repair_saved(drawings: List(Drawing)) -> List(Drawing) {
+  list.map(drawings, fn(drawing) {
+    case
+      list.find(examples.replacements, fn(entry) {
+        entry.0 == drawing.name
+        && string.trim(drawing.source) == string.trim(entry.1)
+      })
+    {
+      Ok(entry) -> Drawing(name: drawing.name, source: entry.2)
+      Error(Nil) -> drawing
+    }
+  })
+}
+
 fn source_named(drawings: List(Drawing), name: String) -> String {
   case list.find(drawings, fn(drawing) { drawing.name == name }) {
     Ok(drawing) -> drawing.source
@@ -396,11 +415,13 @@ fn load_library() -> #(List(Drawing), String) {
         Ok(#(drawings, open)) ->
           case drawings {
             [] -> starter_library()
-            [first, ..] ->
+            [first, ..] -> {
+              let drawings = repair_saved(drawings)
               case list.find(drawings, fn(drawing) { drawing.name == open }) {
                 Ok(drawing) -> #(drawings, drawing.name)
                 Error(Nil) -> #(drawings, first.name)
               }
+            }
           }
         Error(_) -> starter_library()
       }
