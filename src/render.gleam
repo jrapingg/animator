@@ -40,27 +40,6 @@ pub fn set_speed(rate: Float) -> Nil
 @external(javascript, "./canvas.mjs", "resetClock")
 pub fn reset_clock() -> Nil
 
-/// "draw" shows the program. "race" is the light-cycle game.
-/// "sketch" draws under the pointer. "bloom" grows a flower on each click.
-@external(javascript, "./canvas.mjs", "setActivity")
-pub fn set_activity(activity: String) -> Nil
-
-/// Colour of the sketch pencil and of flowers. "rainbow" cycles hue.
-@external(javascript, "./canvas.mjs", "setPencil")
-pub fn set_pencil(color: String) -> Nil
-
-/// How many rotated copies a sketch stroke or a flower gets. 1 is a single mark.
-@external(javascript, "./canvas.mjs", "setFolds")
-pub fn set_folds(folds: Int) -> Nil
-
-/// Sketch stroke width, in the same units as a path's thickness.
-@external(javascript, "./canvas.mjs", "setBrush")
-pub fn set_brush(width: Int) -> Nil
-
-/// Erase the sketch page and any flowers.
-@external(javascript, "./canvas.mjs", "clearPlay")
-pub fn clear_play() -> Nil
-
 pub fn render_path(path: Path, color: String) -> RenderPath {
   RenderPath(
     outline(path.shape),

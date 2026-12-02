@@ -160,13 +160,9 @@ function reattachEditor() {
   if (document.activeElement === document.body) cmView.focus();
 }
 
-let mountGen = 0;
-
 export function mountEditor(initialText, onChange) {
   // Tear down any editor from a previous drawing first, so mounting is
-  // self-contained: switching drawings just calls this again. A later
-  // resolution of an older load must not recreate the editor it replaced.
-  const gen = ++mountGen;
+  // self-contained: switching drawings just calls this again.
   if (cmView) {
     cmView.destroy();
     cmView = null;
@@ -179,25 +175,14 @@ export function mountEditor(initialText, onChange) {
   // The mount effect can run before Lustre has committed the #code-editor
   // node to the DOM, so wait for it to appear before loading CodeMirror.
   waitForElement("code-editor", 120).then((mount) => {
-    if (gen !== mountGen || !mount) return; // editor closed, or a newer mount won
+    if (!mount) return; // editor closed before the node ever appeared
     loadCodeMirror()
       .then((CM) => {
-        if (gen !== mountGen) return;
         const el = document.getElementById("code-editor");
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
         cmView = CM.create(el, initialText, (t) => {
-          // Ignore a menu change caused by this edit. A prompt opened while
-          // the check is still inside the edit destroys the page. The drawing
-          // itself is sent before this returns.
-          globalThis.__animatorEditing = (globalThis.__animatorEditing || 0) + 1;
-          try {
-            if (cmOnChange) cmOnChange(t);
-          } finally {
-            queueMicrotask(() => {
-              globalThis.__animatorEditing -= 1;
-            });
-          }
+          if (cmOnChange) cmOnChange(t);
         });
       })
       .catch((e) => console.error("CodeMirror failed to load:", e));

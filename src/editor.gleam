@@ -35,7 +35,6 @@ pub fn view_panel(on_collapse: msg) -> Element(msg) {
       html.button(
         [
           attr.class("icon-btn"),
-          attr.attribute("type", "button"),
           attr.attribute("title", "Hide code"),
           event.on_click(on_collapse),
         ],
@@ -81,27 +80,6 @@ fn functions() -> List(RefEntry) {
       "a point on the canvas: (0, 0) is the center, x and y run from -500 to 500, and y grows downward",
     ),
     RefEntry("Line(start: Point, end: Point)", "a straight-line shape"),
-    RefEntry("Circle(center: Point, radius: Int)", "a full circle"),
-    RefEntry(
-      "Arc(center: Point, radius: Int, start: Int, end: Int)",
-      "an arc from start degrees to end degrees; 0 points right and degrees run clockwise",
-    ),
-    RefEntry(
-      "Polygon(points: List(Point))",
-      "a closed outline through the points, in order",
-    ),
-    RefEntry(
-      "Curve(points: List(Point))",
-      "an open stroke through the points, so one path can be a whole curve",
-    ),
-    RefEntry(
-      "sin(degrees: Int) -> Int",
-      "1000 times sine, so `300 * sin(t) / 1000` stays in integers",
-    ),
-    RefEntry(
-      "cos(degrees: Int) -> Int",
-      "1000 times cosine, in the same units as sin",
-    ),
     RefEntry(
       "Path(shape, start: Int, end: Int, thickness: Int)",
       "draws a shape between times `start` and `end`, in 1/10 s (end <= start draws it instantly)",

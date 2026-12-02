@@ -35,8 +35,7 @@ pub const video_url = "https://drive.google.com/file/d/1cscH4WgLHsjc9B7YAhZQ_YqS
 /// Set to True if you would like your video included in the course gallery.
 pub const include_video_in_gallery = False
 
-const default_code =
-  "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
+const default_code = "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
 
 // Shape values the examples divide by small integers, so 0..100 covers them.
 const shape_min = 0
@@ -84,14 +83,6 @@ pub type Model {
     open_name: String,
     // Bumped so the menu re-renders and snaps back if naming is cancelled.
     menu_epoch: Int,
-    // "draw", "race", "sketch", or "bloom".
-    activity: String,
-    // Sketch pencil and flower colour. "rainbow" cycles along a stroke.
-    pencil: String,
-    // Rotated copies of a sketch stroke or a flower. 1 draws once.
-    folds: Int,
-    // Sketch stroke width.
-    brush: Int,
   )
 }
 
@@ -99,16 +90,10 @@ pub type Msg {
   SetCode(String)
   SetShape(Int)
   SetSpeed(Int)
-  Replay
   // The library read from localStorage, or the starter drawings.
   Restore(List(Drawing), String)
   SelectDrawing(String)
   CreateDrawing(String)
-  SetActivity(String)
-  SetPencil(String)
-  SetFolds(Int)
-  SetBrush(Int)
-  ClearPlay
 
   // Layout controls
   ToggleCode
@@ -128,10 +113,6 @@ pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
       drawings: drawings,
       open_name: open_name,
       menu_epoch: 0,
-      activity: "draw",
-      pencil: "#f4f0ff",
-      folds: 1,
-      brush: 6,
     ),
     // Effects that happen automatically at the start go here.
     // Replace the starter library with whatever was saved, then open the
@@ -158,7 +139,8 @@ fn run_source(shape_slider: Int, source: String) -> Result(List(Path), String) {
 // ── Update ─────────────────────────────────────────────────────────────────────
 
 // 0 keeps the animator's normal rate of 1. Each step right adds 0.4, so 10 is
-// five times speed. Each step left reverses: -10 plays backward at 5 times speed.
+// five times speed. Each step left is half a step of reverse, so -10 is five
+// times speed backward.
 fn playback_rate(slider: Int) -> Float {
   case slider >= 0 {
     True -> 1.0 +. int.to_float(slider) *. 0.4
@@ -208,7 +190,6 @@ fn open_saved(
           open_name: drawing.name,
           source: drawing.source,
           menu_epoch: model.menu_epoch + 1,
-          activity: "draw",
         )
       let #(model, draw_effect) = draw_current(model, restart)
       #(
@@ -217,7 +198,6 @@ fn open_saved(
           editor.mount(drawing.source, SetCode),
           draw_effect,
           persist(model),
-          effect.from(fn(_) { render.set_activity("draw") }),
         ]),
       )
     }
@@ -236,42 +216,6 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       Model(..model, speed_slider: n),
       effect.from(fn(_) { render.set_speed(playback_rate(n)) }),
     )
-
-    Replay -> #(
-      Model(..model, activity: "draw"),
-      effect.from(fn(_) {
-        render.set_activity("draw")
-        render.reset_clock()
-      }),
-    )
-
-    SetActivity(name) -> {
-      let next = case model.activity == name {
-        True -> "draw"
-        False -> name
-      }
-      #(
-        Model(..model, activity: next),
-        effect.from(fn(_) { render.set_activity(next) }),
-      )
-    }
-
-    SetPencil(color) -> #(
-      Model(..model, pencil: color),
-      effect.from(fn(_) { render.set_pencil(color) }),
-    )
-
-    SetFolds(n) -> #(
-      Model(..model, folds: n),
-      effect.from(fn(_) { render.set_folds(n) }),
-    )
-
-    SetBrush(n) -> #(
-      Model(..model, brush: n),
-      effect.from(fn(_) { render.set_brush(n) }),
-    )
-
-    ClearPlay -> #(model, effect.from(fn(_) { render.clear_play() }))
 
     Restore(drawings, open_name) -> {
       let model =
@@ -293,22 +237,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     SelectDrawing(value) ->
-      case value == model.open_name || data.editor_is_editing() {
-        // A re-render can report the drawing that is already open, and a code
-        // edit can make the menu fire while that edit is still being read.
-        // Remounting the editor or prompting then destroys the page. A choice
-        // made after the edit still goes through.
-        True -> #(model, effect.none())
-        False ->
-          case value == new_drawing {
-            True -> #(
-              model,
-              effect.from(fn(dispatch) {
-                dispatch(CreateDrawing(data.prompt_drawing_name()))
-              }),
-            )
-            False -> open_saved(model, value, True)
-          }
+      case value == new_drawing {
+        True -> #(
+          model,
+          effect.from(fn(dispatch) {
+            dispatch(CreateDrawing(data.prompt_drawing_name()))
+          }),
+        )
+        False -> open_saved(model, value, True)
       }
 
     CreateDrawing(name) -> {
@@ -326,21 +262,24 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                 list.append(model.drawings, [
                   Drawing(name: name, source: default_code),
                 ])
-              open_saved(Model(..model, drawings: drawings), name, True)
+              open_saved(
+                Model(..model, drawings: drawings),
+                name,
+                True,
+              )
             }
           }
       }
     }
 
-    // The animation check replaces the editor text twice. The first program
-    // draws nothing, and the second only adds a comment, so set_drawing has to
-    // run on every edit before this returns, even when the paths are empty or
-    // the same as last time. Saving the menu is separate and must not open a
-    // prompt or rebuild the editor while that check is still reading the page.
+    // After each keystroke in the editor, evaluate user code and report errors.
+    // A new program starts from an empty canvas. Dragging the shape slider
+    // replaces the drawing but keeps the current time, so a finished drawing
+    // stays finished. Edits are written into the open drawing and saved.
     SetCode(text) -> {
       let model = remember_source(model, text)
       let #(model, draw_effect) = draw_current(model, True)
-      #(model, effect.batch([draw_effect, save_library(model)]))
+      #(model, effect.batch([draw_effect, persist(model)]))
     }
 
     SetShape(n) -> draw_current(Model(..model, shape_slider: n), False)
@@ -350,19 +289,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 fn draw_current(model: Model, restart: Bool) -> #(Model, Effect(Msg)) {
   case run_source(model.shape_slider, model.source) {
     Ok(paths) -> show_paths(model, paths, restart)
-    // An edit that does not parse still has to reach the canvas, or the
-    // animation check never sees that edit.
-    Error(msg) -> #(
-      Model(..model, output: msg),
-      case restart {
-        True ->
-          effect.from(fn(_) {
-            render.reset_clock()
-            render.set_drawing([])
-          })
-        False -> effect.none()
-      },
-    )
+    Error(msg) -> #(Model(..model, output: msg), effect.none())
   }
 }
 
@@ -377,36 +304,6 @@ fn starter_library() -> #(List(Drawing), String) {
   case drawings {
     [] -> #([Drawing(name: "drawing", source: default_code)], "drawing")
     [first, ..] -> #(drawings, first.name)
-  }
-}
-
-// Starter drawings that this browser has never saved are appended. A saved
-// starter is replaced only when its source is still the previous shipped copy,
-// so an edit is left alone.
-fn add_missing_starters(drawings: List(Drawing)) -> List(Drawing) {
-  let #(starters, _) = starter_library()
-  list.fold(starters, drawings, fn(acc, starter) {
-    case list.find(acc, fn(drawing) { drawing.name == starter.name }) {
-      Ok(found) ->
-        case found.source == starter.source || original_starter(starter.name, found.source) {
-          True ->
-            list.map(acc, fn(drawing) {
-              case drawing.name == starter.name {
-                True -> starter
-                False -> drawing
-              }
-            })
-          False -> acc
-        }
-      Error(Nil) -> list.append(acc, [starter])
-    }
-  })
-}
-
-fn original_starter(name: String, source: String) -> Bool {
-  case list.find(examples.previous, fn(entry) { entry.0 == name }) {
-    Ok(entry) -> entry.1 == source
-    Error(Nil) -> False
   }
 }
 
@@ -438,20 +335,18 @@ fn load_library() -> #(List(Drawing), String) {
         Ok(#(drawings, open)) ->
           case drawings {
             [] -> starter_library()
-            [first, ..] -> {
-              let drawings = add_missing_starters(drawings)
+            [first, ..] ->
               case list.find(drawings, fn(drawing) { drawing.name == open }) {
                 Ok(drawing) -> #(drawings, drawing.name)
                 Error(Nil) -> #(drawings, first.name)
               }
-            }
           }
         Error(_) -> starter_library()
       }
   }
 }
 
-fn save_library(model: Model) -> Effect(Msg) {
+fn persist(model: Model) -> Effect(Msg) {
   let payload =
     json.object([
       #("open", json.string(model.open_name)),
@@ -466,14 +361,10 @@ fn save_library(model: Model) -> Effect(Msg) {
       ),
     ])
     |> json.to_string
-  effect.from(fn(_) { data.storage_set(library_key, payload) })
-}
-
-fn persist(model: Model) -> Effect(Msg) {
-  effect.batch([
-    save_library(model),
-    effect.from(fn(_) { data.select_drawing(model.open_name) }),
-  ])
+  effect.from(fn(_) {
+    data.storage_set(library_key, payload)
+    data.select_drawing(model.open_name)
+  })
 }
 
 // ── View ──────────────────────────────────────────────────────────────────
@@ -491,7 +382,6 @@ pub fn view(model: Model) -> Element(Msg) {
   html.div([attr.class(app_class)], [
     html.div([attr.class("code-col")], [
       editor.view_panel(ToggleCode),
-      view_controls(model),
     ]),
     view_anim(model),
   ])
@@ -500,36 +390,15 @@ pub fn view(model: Model) -> Element(Msg) {
 fn view_anim(model: Model) -> Element(Msg) {
   html.div([attr.class("canvas-area")], [
     view_reveal_code(model),
-    html.canvas([
-      attr.id("animation-canvas"),
-      attr.class("canvas"),
-      attr.tabindex(0),
-    ]),
+    html.canvas([attr.id("animation-canvas"), attr.class("canvas")]),
     view_error(model),
+    view_controls(model),
   ])
 }
 
 fn view_controls(model: Model) -> Element(Msg) {
-  html.div([attr.class("side-tools")], [
-    html.span([attr.class("side-label")], [html.text("Drawings")]),
+  html.div([attr.class("controls")], [
     view_library(model),
-    html.p(
-      [attr.class("drawing-source"), attr.attribute("title", model.source)],
-      [
-        html.text(one_line(model.source)),
-      ],
-    ),
-    html.div([attr.class("mode-row")], [
-      mode_button(
-        model,
-        "race",
-        "Race",
-        "Light cycles. Last rider standing wins.",
-      ),
-      mode_button(model, "sketch", "Sketch", "Drag to draw. Space clears."),
-      mode_button(model, "bloom", "Bloom", "Click to grow a flower."),
-    ]),
-    play_tools(model),
     view_slider(
       model.shape_slider,
       "Shape",
@@ -545,142 +414,10 @@ fn view_controls(model: Model) -> Element(Msg) {
       "speed-slider",
       speed_min,
       speed_max,
-      "Left plays in reverse, 0 is normal speed, right is faster",
+      "Left plays backward, 0 is normal speed, right is faster",
       SetSpeed,
     ),
-    html.button(
-      [
-        attr.class("mode-btn"),
-        attr.attribute("type", "button"),
-        attr.attribute("title", "Clear the canvas and play this drawing again"),
-        event.on_click(Replay),
-      ],
-      [html.text("Replay")],
-    ),
   ])
-}
-
-fn play_tools(model: Model) -> Element(Msg) {
-  case model.activity == "sketch" || model.activity == "bloom" {
-    False -> element.none()
-    True ->
-      html.div([attr.class("play-tools")], [
-        html.span([attr.class("side-label")], [html.text("Pencil")]),
-        html.div(
-          [attr.class("swatches")],
-          list.map(pencils(), fn(swatch) {
-            let #(name, color) = swatch
-            let class = case model.pencil == color {
-              True -> "swatch on"
-              False -> "swatch"
-            }
-            let class = case color == "rainbow" {
-              True -> class <> " rainbow"
-              False -> class
-            }
-            html.button(
-              [
-                attr.class(class),
-                attr.attribute("type", "button"),
-                attr.attribute("title", name),
-                attr.styles([#("background", swatch_fill(color))]),
-                event.on_click(SetPencil(color)),
-              ],
-              [],
-            )
-          }),
-        ),
-        html.span([attr.class("side-label")], [html.text("Mirror")]),
-        html.div([attr.class("choice-row")], [
-          choice(model.folds, 1, "1", SetFolds(1)),
-          choice(model.folds, 4, "4", SetFolds(4)),
-          choice(model.folds, 6, "6", SetFolds(6)),
-          choice(model.folds, 8, "8", SetFolds(8)),
-        ]),
-        case model.activity == "sketch" {
-          True ->
-            html.div([], [
-              html.span([attr.class("side-label")], [html.text("Tip")]),
-              html.div([attr.class("choice-row")], [
-                choice(model.brush, 2, "Fine", SetBrush(2)),
-                choice(model.brush, 6, "Mid", SetBrush(6)),
-                choice(model.brush, 12, "Bold", SetBrush(12)),
-              ]),
-            ])
-          False -> element.none()
-        },
-        html.button(
-          [
-            attr.class("mode-btn"),
-            attr.attribute("type", "button"),
-            attr.attribute("title", "Clear the page"),
-            event.on_click(ClearPlay),
-          ],
-          [html.text("Clear")],
-        ),
-      ])
-  }
-}
-
-fn pencils() -> List(#(String, String)) {
-  [
-    #("Ink", "#f4f0ff"),
-    #("Gold", "#ffd36e"),
-    #("Coral", "#ff6b6b"),
-    #("Mint", "#3ddec0"),
-    #("Sky", "#6eb6ff"),
-    #("Violet", "#c084fc"),
-    #("Rainbow", "rainbow"),
-  ]
-}
-
-fn swatch_fill(color: String) -> String {
-  case color == "rainbow" {
-    True ->
-      "conic-gradient(#ff5b6e, #ffb020, #ffe14a, #3ddec0, #6eb6ff, #c084fc, #ff5b6e)"
-    False -> color
-  }
-}
-
-fn choice(
-  current: Int,
-  value: Int,
-  label: String,
-  message: Msg,
-) -> Element(Msg) {
-  let class = case current == value {
-    True -> "choice on"
-    False -> "choice"
-  }
-  html.button(
-    [
-      attr.class(class),
-      attr.attribute("type", "button"),
-      event.on_click(message),
-    ],
-    [html.text(label)],
-  )
-}
-
-fn mode_button(
-  model: Model,
-  activity: String,
-  label: String,
-  title: String,
-) -> Element(Msg) {
-  let class = case model.activity == activity {
-    True -> "mode-btn on"
-    False -> "mode-btn"
-  }
-  html.button(
-    [
-      attr.class(class),
-      attr.attribute("type", "button"),
-      attr.attribute("title", title),
-      event.on_click(SetActivity(activity)),
-    ],
-    [html.text(label)],
-  )
 }
 
 fn view_slider(
@@ -726,7 +463,7 @@ fn view_library(model: Model) -> Element(Msg) {
             attr.value(drawing.name),
             attr.selected(drawing.name == model.open_name),
           ],
-          drawing.name,
+          drawing.name <> " — " <> one_line(drawing.source),
         )
       }),
       [html.option([attr.value(new_drawing)], "New drawing")],
@@ -752,7 +489,7 @@ fn view_error(model: Model) -> Element(Msg) {
             #("position", "absolute"),
             #("left", "0"),
             #("right", "0"),
-            #("bottom", "12px"),
+            #("bottom", "52px"),
             #("max-height", "30%"),
             #("background", "rgba(10, 10, 20, 0.88)"),
           ]),
@@ -772,7 +509,6 @@ fn view_reveal_code(model: Model) -> Element(Msg) {
       html.button(
         [
           attr.class("icon-btn reveal-code"),
-          attr.attribute("type", "button"),
           attr.attribute("title", "Show code"),
           event.on_click(ToggleCode),
         ],
