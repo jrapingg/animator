@@ -1,0 +1,10 @@
+---
+description: Publish the animator and push it to GitHub after app changes
+alwaysApply: true
+---
+
+# Publish after app changes
+
+When you change the animator (source, styles, `index.html`, or `extension.txt`), finish by running `gleam dev publish` from the project root. That refreshes `public/`.
+
+If this folder is a git repo with an `origin` remote, commit the app sources and `public/`, then push to `origin`. Do not force-push. Do not commit zip bundles, `build/`, or secrets. If there is no git repo or no `origin`, say so instead of inventing a remote.
