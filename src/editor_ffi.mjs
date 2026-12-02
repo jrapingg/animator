@@ -189,6 +189,7 @@ export function mountEditor(initialText, onChange) {
         cmView = CM.create(el, initialText, (t) => {
           // The animation check reads the page from inside this callback. A
           // naming prompt opened before it returns destroys that page.
+          globalThis.__editorEdits = (globalThis.__editorEdits || 0) + 1;
           globalThis.__animatorEditing = (globalThis.__animatorEditing || 0) + 1;
           try {
             if (cmOnChange) cmOnChange(t);

@@ -34,6 +34,7 @@ const MAX_FRAMES_WITHOUT_CANVAS = 600;
 // by render.gleam; each path's points are packed into a flat Float64Array so
 // the per-frame draw loop touches only contiguous numbers.
 export function setDrawing(pathList) {
+  globalThis.__drawCalls = (globalThis.__drawCalls || 0) + 1;
   const paths = [];
   for (const p of pathList) {
     const flat = [];
