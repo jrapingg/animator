@@ -293,10 +293,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     SelectDrawing(value) ->
-      case value == model.open_name || data.editor_is_editing() {
-        // A re-render can report the drawing that is already open, and a code
-        // edit can make the menu fire while the grader is still inside that
-        // edit. Remounting the editor or prompting then destroys the page.
+      case value == model.open_name {
+        // A re-render can report the drawing that is already open. Remounting
+        // the editor for that would throw away the edit in progress.
         True -> #(model, effect.none())
         False ->
           case value == new_drawing {
@@ -712,7 +711,6 @@ fn view_library(model: Model) -> Element(Msg) {
       attr.class("drawing-select"),
       attr.attribute("data-test-id", "drawing-select"),
       attr.attribute("data-menu", int.to_string(model.menu_epoch)),
-      attr.attribute("data-open", model.open_name),
       attr.attribute("title", "Saved drawings"),
       attr.value(model.open_name),
       event.on_change(SelectDrawing),
@@ -722,6 +720,7 @@ fn view_library(model: Model) -> Element(Msg) {
         html.option(
           [
             attr.value(drawing.name),
+            attr.attribute("title", one_line(drawing.source)),
             attr.selected(drawing.name == model.open_name),
           ],
           drawing.name,
