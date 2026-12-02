@@ -19,6 +19,11 @@ let clock = 0; // the drawing's time, in tenths of a second, in [0, endClock]
 let lastTs = 0;
 let running = false;
 let framesWithoutCanvas = 0;
+// "draw" animates the program. "race", "sketch", and "bloom" take the canvas over.
+let mode = "draw";
+let pencilColor = "#f4f0ff";
+let pencilWidth = 6;
+let folds = 1;
 
 const TENTHS_PER_SECOND = 10;
 // How many frames (about 10 seconds' worth) to wait for the canvas to appear
@@ -79,15 +84,60 @@ function frame(ts) {
   // Cap dt so a backgrounded/paused tab can't jump the clock far ahead.
   const dt = Math.min((ts - lastTs) / 1000, 0.1);
   lastTs = ts;
-  // The clock runs forward, each path drawing in over its window and then
-  // staying; there is no loop back to an empty canvas. It is bounded at both
-  // ends: reverse rewinds only as far as the start (0), and forward stops the
-  // instant the last path has fully drawn (endClock), so time never runs on past
-  // a finished drawing.
-  clock += dt * rate * TENTHS_PER_SECOND;
-  clock = clamp(clock, 0, drawing.endClock);
-  render();
+  if (mode === "race") {
+    stepRace(dt);
+    paintWorld(paintRace);
+  } else if (mode === "sketch") {
+    stepSketch(dt);
+    paintWorld(paintSketch);
+  } else if (mode === "bloom") {
+    stepBloom(dt);
+    paintWorld(paintBloom);
+  } else if (drawing) {
+    // The clock runs forward, each path drawing in over its window and then
+    // staying; there is no loop back to an empty canvas. It is bounded at both
+    // ends: reverse rewinds only as far as the start (0), and forward stops the
+    // instant the last path has fully drawn (endClock), so time never runs on past
+    // a finished drawing.
+    clock += dt * rate * TENTHS_PER_SECOND;
+    clock = clamp(clock, 0, drawing.endClock);
+    render();
+  }
   requestAnimationFrame(frame);
+}
+
+// "draw", "race", or "sketch". Race and sketch start the frame loop even when
+// no drawing has been pushed yet.
+export function setPencil(color) {
+  pencilColor = color || "#f4f0ff";
+}
+
+export function setFolds(n) {
+  folds = n === 4 || n === 6 || n === 8 ? n : 1;
+}
+
+export function setBrush(width) {
+  pencilWidth = width >= 12 ? 12 : width >= 6 ? 6 : 2;
+}
+
+export function clearPlay() {
+  sketchStrokes = [];
+  blooms = [];
+  if (sketchPen) sketchPen.down = false;
+}
+
+export function setActivity(name) {
+  mode = name === "race" || name === "sketch" || name === "bloom" ? name : "draw";
+  if (mode === "race") beginRace();
+  if (mode === "sketch") beginSketch();
+  if (mode === "bloom") beginBloom();
+  ensureInput();
+  if (mode !== "draw") findCanvas() && canvas.focus();
+  if (!running) {
+    running = true;
+    lastTs = performance.now();
+    requestAnimationFrame(frame);
+  }
 }
 
 // Match the backing store to the element's CSS size (× device pixel ratio) so
@@ -116,6 +166,7 @@ function findCanvas() {
   if (el !== canvas) {
     canvas = el;
     ctx = canvas.getContext("2d");
+    bindPointer(el);
   }
   return true;
 }
@@ -141,9 +192,7 @@ function render() {
     // does, so it can't tell "not yet" from "just begun". Gate on the start
     // time instead, so a just-begun path is shown at rest at u = 0
     // rather than staying hidden until the clock advances.
-    if (clock >= p.start) {
-      drawUpToU(p, u);
-    }
+    if (clock >= p.start) drawUpToU(p, u);
   }
 }
 
@@ -182,124 +231,501 @@ function drawUpToU(p, u) {
     const by = pts[2 * k + 3];
     ctx.lineTo(ax + (bx - ax) * frac, ay + (by - ay) * frac);
   }
-  // While a path is still being revealed, a Nyan Cat flies at the pen and the
-  // stroke behind it is a rainbow trail. Once the path is complete the cat is
-  // gone and the stroke is the path's own colour and thickness.
-  const moving = u < 1;
-  if (moving) {
-    ctx.lineWidth = Math.max(p.thickness * 4, 28);
-    ctx.strokeStyle = rainbowAcross(pts, u, ctx.lineWidth);
-    ctx.stroke();
-    const tip = tipOf(pts, u);
-    drawNyan(tip.x, tip.y, tip.dx, tip.dy);
-  } else {
-    ctx.lineWidth = p.thickness;
-    ctx.strokeStyle = p.color;
-    ctx.stroke();
+  ctx.lineWidth = p.thickness;
+  ctx.strokeStyle = p.color;
+  ctx.stroke();
+}
+
+function drawRider(x, y, ang, color, lead) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const nose = lead ? 16 : 12;
+  const tail = lead ? 11 : 8;
+  ctx.moveTo(nose, 0);
+  ctx.lineTo(-tail, tail * 0.7);
+  ctx.lineTo(-tail, -tail * 0.7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// ── Race and sketch ───────────────────────────────────────────────────────────
+
+const held = new Set();
+let inputReady = false;
+let racers = [];
+let rider = 0;
+let raceOver = false;
+let raceResult = "";
+let raceBanner = "";
+let raceButton = null;
+// Seconds left before anyone moves. The countdown marks the rider you control.
+let raceStart = 0;
+let sketchStrokes = [];
+let sketchPen = null;
+let sketchAim = null;
+
+const ARENA = 450;
+const RACE_SPEED = 155;
+const RACE_TURN = 2.7;
+const RACE_COLORS = [
+  { name: "Pink", p: "#ff8fbf", c: "#ffd2ea", r: "#ff4d8a", trail: "#ff6fa8" },
+  { name: "Blue", p: "#6eb6ff", c: "#d6ecff", r: "#2f7fe0", trail: "#3d98ff" },
+  { name: "Green", p: "#5ddeaf", c: "#d4f7ea", r: "#1f9a72", trail: "#2fbf8f" },
+  { name: "Gold", p: "#ffd36e", c: "#fff3cc", r: "#e0a020", trail: "#f0b429" },
+];
+
+function ensureInput() {
+  if (inputReady) return;
+  inputReady = true;
+  window.addEventListener("keydown", (event) => {
+    if (mode === "draw") return;
+    if (typingTarget(event.target)) return;
+    held.add(event.key.toLowerCase());
+    if (event.key.startsWith("Arrow") || event.key === " ") event.preventDefault();
+    if (mode === "race" && !raceOver && event.key >= "1" && event.key <= "4") {
+      const i = Number(event.key) - 1;
+      if (racers[i] && racers[i].alive) rider = i;
+    }
+    if ((mode === "sketch" || mode === "bloom") && event.key === " ") clearPlay();
+  });
+  window.addEventListener("keyup", (event) => {
+    held.delete(event.key.toLowerCase());
+  });
+}
+
+function typingTarget(target) {
+  if (!target || !target.closest) return false;
+  return Boolean(target.closest(".cm-content, input, textarea, select"));
+}
+
+function bindPointer(el) {
+  el.addEventListener("pointerdown", (event) => pointer(event, "down"));
+  el.addEventListener("pointermove", (event) => pointer(event, "move"));
+  window.addEventListener("pointerup", (event) => pointer(event, "up"));
+}
+
+function pointer(event, kind) {
+  if (!canvas) return;
+  if (mode === "race") {
+    if (raceOver && kind === "down" && hitPlayAgain(event)) beginRace();
+    return;
+  }
+  if (mode !== "sketch" && mode !== "bloom") return;
+  const at = canvasToWorld(event);
+  if (mode === "bloom") {
+    if (kind === "down") plantBloom(at);
+    return;
+  }
+  sketchAim = at;
+  if (!sketchPen) return;
+  if (kind === "down") {
+    sketchPen.down = true;
+    const stroke = {
+      pts: [sketchPen.x, sketchPen.y],
+      color: pencilColor,
+      width: pencilWidth,
+      copies: folds,
+    };
+    sketchPen.stroke = stroke;
+    sketchStrokes.push(stroke);
+    canvas.setPointerCapture?.(event.pointerId);
+  } else if (kind === "up") {
+    sketchPen.down = false;
   }
 }
 
-const RAINBOW = ["#ff1b1b", "#ff8a1b", "#ffe14a", "#3ddc6e", "#2f8cff", "#b44dff"];
+function canvasToWorld(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * 1000 - 500,
+    y: ((event.clientY - rect.top) / rect.height) * 1000 - 500,
+  };
+}
 
-// A gradient perpendicular to the revealed stroke, so the trail reads as
-// Nyan Cat's rainbow stripes rather than a single flat colour.
-function rainbowAcross(pts, u, width) {
-  const tip = tipOf(pts, u);
-  const dx = tip.x - pts[0];
-  const dy = tip.y - pts[1];
-  const len = Math.hypot(dx, dy);
-  if (len < 0.5) return RAINBOW[0];
-  const px = -dy / len;
-  const py = dx / len;
-  const half = width / 2;
-  const mx = (pts[0] + tip.x) / 2;
-  const my = (pts[1] + tip.y) / 2;
-  const grad = ctx.createLinearGradient(
-    mx - px * half,
-    my - py * half,
-    mx + px * half,
-    my + py * half,
+function paintWorld(draw) {
+  if (!findCanvas()) return;
+  ensureSize();
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.setTransform(w / 1000, 0, 0, h / 1000, w / 2, h / 2);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  draw();
+}
+
+function beginRace() {
+  rider = 0;
+  raceOver = false;
+  raceResult = "";
+  raceButton = null;
+  raceStart = 3;
+  raceBanner = "A/D or arrows turn. 1–4 switch rider. Last one wins.";
+  const placed = [];
+  racers = RACE_COLORS.map((color) => {
+    let x = 0;
+    let y = 0;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      x = (Math.random() - 0.5) * 560;
+      y = (Math.random() - 0.5) * 560;
+      if (placed.every((spot) => Math.hypot(spot.x - x, spot.y - y) > 130)) break;
+    }
+    placed.push({ x, y });
+    return {
+      ...color,
+      x,
+      y,
+      ang: Math.random() * Math.PI * 2,
+      alive: true,
+      trail: [],
+    };
+  });
+}
+
+function stepRace(dt) {
+  if (!racers.length) beginRace();
+  if (raceOver) return;
+  if (raceStart > 0) {
+    raceStart = Math.max(0, raceStart - dt);
+    return;
+  }
+  for (const racer of racers) {
+    if (!racer.alive) continue;
+    const mine = racers[rider] === racer;
+    if (mine) {
+      if (held.has("arrowleft") || held.has("a")) racer.ang -= RACE_TURN * dt;
+      if (held.has("arrowright") || held.has("d")) racer.ang += RACE_TURN * dt;
+    } else {
+      steerAi(racer, dt);
+    }
+    racer.x += Math.cos(racer.ang) * RACE_SPEED * dt;
+    racer.y += Math.sin(racer.ang) * RACE_SPEED * dt;
+    racer.trail.push(racer.x, racer.y);
+    if (Math.abs(racer.x) > ARENA || Math.abs(racer.y) > ARENA || hitTrail(racer)) {
+      racer.alive = false;
+    }
+  }
+  const me = racers[rider];
+  if (!me || !me.alive) {
+    raceOver = true;
+    raceResult = "lose";
+    return;
+  }
+  if (racers.filter((racer) => racer.alive).length === 1) {
+    raceOver = true;
+    raceResult = "win";
+  }
+}
+
+function steerAi(racer, dt) {
+  const look = 150;
+  const clear = (ang) => {
+    for (let step = 1; step <= 6; step++) {
+      const x = racer.x + Math.cos(ang) * look * (step / 6);
+      const y = racer.y + Math.sin(ang) * look * (step / 6);
+      if (
+        Math.abs(x) > ARENA - 24 ||
+        Math.abs(y) > ARENA - 24 ||
+        trailNear(x, y, racer, 14)
+      ) {
+        return step;
+      }
+    }
+    return 9;
+  };
+  let best = 0;
+  let bestScore = -1;
+  for (const delta of [0, -0.7, 0.7, -1.3, 1.3]) {
+    const score = clear(racer.ang + delta);
+    if (score > bestScore) {
+      bestScore = score;
+      best = delta;
+    }
+  }
+  if (best < 0) racer.ang -= RACE_TURN * dt;
+  else if (best > 0) racer.ang += RACE_TURN * dt;
+}
+
+function hitTrail(racer) {
+  return trailNear(racer.x, racer.y, racer, 9);
+}
+
+function trailNear(x, y, self, gap) {
+  for (const other of racers) {
+    const pts = other.trail;
+    const n = pts.length / 2;
+    const last = other === self ? n - 12 : n;
+    for (let i = 1; i < last; i++) {
+      if (
+        distToSeg(
+          x,
+          y,
+          pts[(i - 1) * 2],
+          pts[(i - 1) * 2 + 1],
+          pts[i * 2],
+          pts[i * 2 + 1],
+        ) < gap
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / len;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+function paintRace() {
+  ctx.strokeStyle = "#2a2a44";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-ARENA, -ARENA, ARENA * 2, ARENA * 2);
+  for (const racer of racers) {
+    const pts = racer.trail;
+    if (pts.length >= 4) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = racer.p;
+      ctx.stroke();
+    }
+  }
+  racers.forEach((racer, i) => {
+    if (!racer.alive) return;
+    drawRider(racer.x, racer.y, racer.ang, racer.p, i === rider);
+  });
+  if (raceOver) paintEndMenu();
+  else if (raceStart > 0) paintCountdown();
+  else hud(raceBanner);
+}
+
+function paintCountdown() {
+  const me = racers[rider];
+  if (me) {
+    ctx.save();
+    ctx.translate(me.x, me.y);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = me.p;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const name = me ? me.name : "Pink";
+  ctx.font = "bold 28px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = me ? me.p : "#f4f0ff";
+  ctx.fillText("You are " + name, w / 2, h / 2 - 78);
+  ctx.font = "bold 84px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = "#f4f0ff";
+  ctx.fillText(String(Math.ceil(raceStart)), w / 2, h / 2 + 8);
+  ctx.restore();
+}
+
+function paintEndMenu() {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = "rgba(6, 6, 16, 0.62)";
+  ctx.fillRect(0, 0, w, h);
+  const title = raceResult === "win" ? "You Win" : "You Lose";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 56px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = raceResult === "win" ? "#7dffa8" : "#ff8b8b";
+  ctx.fillText(title, w / 2, h / 2 - 48);
+  const bw = 196;
+  const bh = 46;
+  const bx = w / 2 - bw / 2;
+  const by = h / 2 + 16;
+  raceButton = { x: bx, y: by, w: bw, h: bh };
+  ctx.fillStyle = "#24324f";
+  ctx.strokeStyle = "#89ddff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = "18px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = "#f4f0ff";
+  ctx.fillText("Play again", w / 2, by + bh / 2);
+  ctx.restore();
+}
+
+function hitPlayAgain(event) {
+  if (!raceButton) return false;
+  const rect = canvas.getBoundingClientRect();
+  const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
+  const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
+  return (
+    x >= raceButton.x &&
+    x <= raceButton.x + raceButton.w &&
+    y >= raceButton.y &&
+    y <= raceButton.y + raceButton.h
   );
-  for (let i = 0; i < RAINBOW.length; i++) {
-    grad.addColorStop(i / (RAINBOW.length - 1), RAINBOW[i]);
+}
+
+function beginSketch() {
+  sketchStrokes = [];
+  sketchPen = { x: 0, y: 0, ang: 0, down: false, stroke: null };
+  sketchAim = null;
+}
+
+function stepSketch(dt) {
+  if (!sketchPen || !sketchAim) return;
+  const dx = sketchAim.x - sketchPen.x;
+  const dy = sketchAim.y - sketchPen.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.5) return;
+  sketchPen.ang = Math.atan2(dy, dx);
+  const step = Math.min(dist, 240 * dt);
+  sketchPen.x += (dx / dist) * step;
+  sketchPen.y += (dy / dist) * step;
+  if (sketchPen.down && sketchPen.stroke) {
+    sketchPen.stroke.pts.push(sketchPen.x, sketchPen.y);
+  }
+}
+
+function paintSketch() {
+  for (const stroke of sketchStrokes) paintMirrored(stroke);
+  if (sketchPen) {
+    drawRider(sketchPen.x, sketchPen.y, sketchPen.ang, ink(pencilColor, sketchPen.x), true);
+  }
+  hud("Drag to draw. Pick a colour. Space clears.");
+}
+
+function paintMirrored(stroke) {
+  const pts = stroke.pts;
+  if (!pts || pts.length < 4) return;
+  const copies = stroke.copies || 1;
+  for (let k = 0; k < copies; k++) {
+    ctx.save();
+    ctx.rotate((k * Math.PI * 2) / copies);
+    ctx.beginPath();
+    ctx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    ctx.lineWidth = stroke.width;
+    ctx.strokeStyle = strokeInk(stroke);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+let blooms = [];
+
+function beginBloom() {
+  blooms = [];
+}
+
+function plantBloom(at) {
+  blooms.push({
+    x: at.x,
+    y: at.y,
+    color: pencilColor,
+    t: 0,
+    copies: folds,
+  });
+}
+
+function stepBloom(dt) {
+  for (const bloom of blooms) bloom.t = Math.min(1, bloom.t + dt * 1.6);
+}
+
+function paintBloom() {
+  for (const bloom of blooms) {
+    const copies = bloom.copies || 1;
+    for (let k = 0; k < copies; k++) {
+      ctx.save();
+      ctx.rotate((k * Math.PI * 2) / copies);
+      paintFlower(bloom);
+      ctx.restore();
+    }
+  }
+  hud("Click to grow a flower in the pencil colour. Space clears.");
+}
+
+function paintFlower(bloom) {
+  const grow = bloom.t < 1 ? 1 - Math.pow(1 - bloom.t, 3) : 1;
+  const petals = 8;
+  const len = 78 * grow;
+  const color = ink(bloom.color, bloom.x + bloom.y);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < petals; i++) {
+    const ang = (i / petals) * Math.PI * 2;
+    const tipX = bloom.x + Math.cos(ang) * len;
+    const tipY = bloom.y + Math.sin(ang) * len;
+    const bend = ang + 0.7;
+    ctx.beginPath();
+    ctx.moveTo(bloom.x, bloom.y);
+    ctx.quadraticCurveTo(
+      bloom.x + Math.cos(bend) * len * 0.55,
+      bloom.y + Math.sin(bend) * len * 0.55,
+      tipX,
+      tipY,
+    );
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(bloom.x, bloom.y, 5 * grow, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function strokeInk(stroke) {
+  if (stroke.color !== "rainbow") return stroke.color;
+  const pts = stroke.pts;
+  const grad = ctx.createLinearGradient(
+    pts[0],
+    pts[1],
+    pts[pts.length - 2],
+    pts[pts.length - 1],
+  );
+  const stops = ["#ff5b6e", "#ffb020", "#ffe14a", "#3ddec0", "#6eb6ff", "#c084fc"];
+  for (let i = 0; i < stops.length; i++) {
+    grad.addColorStop(i / (stops.length - 1), stops[i]);
   }
   return grad;
 }
 
-// The point at parameter u, plus the direction of the segment being drawn.
-function tipOf(pts, u) {
-  const count = pts.length / 2;
-  const segs = count - 1;
-  const f = u * segs;
-  const k = Math.min(segs, Math.floor(f));
-  const i = k < segs ? k : segs - 1;
-  const t = k < segs ? f - k : 1;
-  const ax = pts[2 * i];
-  const ay = pts[2 * i + 1];
-  const bx = pts[2 * i + 2];
-  const by = pts[2 * i + 3];
-  return {
-    x: ax + (bx - ax) * t,
-    y: ay + (by - ay) * t,
-    dx: bx - ax,
-    dy: by - ay,
-  };
+function ink(color, seed) {
+  if (color !== "rainbow") return color;
+  const hue = Math.abs(Math.round(seed)) % 360;
+  return `hsl(${hue} 82% 64%)`;
 }
 
-// Pop-Tart cat, facing +x. The tail sits on the pen so the head leads the trail.
-// Pixel size is in world units (the canvas is a 1000-wide box).
-// Side view: Pop-Tart on the left, head leading on the right. Every row is 22 cells.
-// One connected side view, 16 cells wide. Head is on the right, tail on the left.
-const NYAN = [
-  "..........ai..ia",
-  ".........aaaaaaa",
-  ".ppppppppakkkaaa",
-  "pccrccrcpaawwaaa",
-  "pcrccrccpaaaaaa.",
-  "pccccccc........",
-  ".ppppppp........",
-  "..ff.ff.........",
-];
-
-const NYAN_COLOR = {
-  a: "#9aa3b2",
-  i: "#ffb3cc",
-  k: "#1a1a22",
-  w: "#ffd6e4",
-  p: "#ff8fbf",
-  c: "#ffd2ea",
-  r: "#ff4d6d",
-  f: "#6d7380",
-};
-
-function drawNyan(x, y, dx, dy) {
-  const ang = Math.hypot(dx, dy) < 1e-6 ? 0 : Math.atan2(dy, dx);
-  const s = 5.5;
-  const bob = Math.sin(clock * 1.4) * s * 0.28;
-  const step = Math.floor(clock * 2) % 2;
-  const rows = NYAN.length;
-  const cols = NYAN[0].length;
+function hud(text) {
   ctx.save();
-  ctx.translate(x, y + bob);
-  ctx.rotate(ang);
-  // Tail sits on the pen; the head leads along the direction of travel.
-  ctx.translate(0, (-rows / 2) * s);
-  // A short rainbow sticks out behind the tail and lines up with the path trail.
-  const stripeH = (rows * s) / RAINBOW.length;
-  for (let i = 0; i < RAINBOW.length; i++) {
-    ctx.fillStyle = RAINBOW[i];
-    ctx.fillRect(-8 * s, i * stripeH, 8 * s, stripeH + 0.6);
-  }
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ch = NYAN[r][c];
-      if (ch === ".") continue;
-      // The two feet swap which one is lifted, so the cat looks like it is running.
-      const lift = ch === "f" && (c < 6) === (step === 0) ? -s * 0.7 : 0;
-      ctx.fillStyle = NYAN_COLOR[ch];
-      ctx.fillRect(c * s, r * s + lift, s + 0.4, s + 0.4);
-    }
-  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = "rgba(10, 10, 20, 0.72)";
+  const width = ctx.measureText(text).width + 20;
+  ctx.fillRect(12, 12, width, 26);
+  ctx.fillStyle = "#d4c5a0";
+  ctx.fillText(text, 22, 30);
   ctx.restore();
 }
 
