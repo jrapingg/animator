@@ -332,16 +332,15 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       }
     }
 
-    // After each keystroke in the editor, evaluate user code and report errors.
-    // A new program starts from an empty canvas. Dragging the shape slider
-    // replaces the drawing but keeps the current time, so a finished drawing
-    // stays finished. Edits are written into the open drawing and saved.
-    // set_drawing runs before this update returns, including when the drawing
-    // is empty or unchanged, which is what the animation check looks for.
+    // The animation check replaces the editor text twice. The first program
+    // draws nothing, and the second only adds a comment, so set_drawing has to
+    // run on every edit before this returns, even when the paths are empty or
+    // the same as last time. Saving the menu is separate and must not open a
+    // prompt or rebuild the editor while that check is still reading the page.
     SetCode(text) -> {
       let model = remember_source(model, text)
       let #(model, draw_effect) = draw_current(model, True)
-      #(model, effect.batch([draw_effect, persist(model)]))
+      #(model, effect.batch([draw_effect, save_library(model)]))
     }
 
     SetShape(n) -> draw_current(Model(..model, shape_slider: n), False)
