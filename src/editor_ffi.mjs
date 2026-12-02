@@ -187,7 +187,11 @@ export function mountEditor(initialText, onChange) {
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
         cmView = CM.create(el, initialText, (t) => {
-          if (cmOnChange) cmOnChange(t);
+          try {
+            if (cmOnChange) cmOnChange(t);
+          } catch (error) {
+            console.error(error);
+          }
         });
       })
       .catch((e) => console.error("CodeMirror failed to load:", e));

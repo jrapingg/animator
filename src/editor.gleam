@@ -35,6 +35,7 @@ pub fn view_panel(on_collapse: msg, tools: Element(msg)) -> Element(msg) {
       html.button(
         [
           attr.class("icon-btn"),
+          attr.attribute("type", "button"),
           attr.attribute("title", "Hide code"),
           event.on_click(on_collapse),
         ],

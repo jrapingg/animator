@@ -30,7 +30,7 @@ pub const public_url = "https://jrapingg.github.io/animator/"
 pub const include_app_in_gallery = False
 
 /// A link to your video from Problem 14, which anyone with the link can watch.
-pub const video_url = ""
+pub const video_url = "https://drive.google.com/file/d/1cscH4WgLHsjc9B7YAhZQ_YqSbi5wx_ck/view?usp=sharing"
 
 /// Set to True if you would like your video included in the course gallery.
 pub const include_video_in_gallery = False
@@ -158,12 +158,11 @@ fn run_source(shape_slider: Int, source: String) -> Result(List(Path), String) {
 // ── Update ─────────────────────────────────────────────────────────────────────
 
 // 0 keeps the animator's normal rate of 1. Each step right adds 0.4, so 10 is
-// five times speed. Each step left slows the same drawing down, still forward,
-// so -10 plays at 0.2 times speed.
+// five times speed. Each step left reverses: -10 plays backward at 5 times speed.
 fn playback_rate(slider: Int) -> Float {
   case slider >= 0 {
     True -> 1.0 +. int.to_float(slider) *. 0.4
-    False -> 1.0 +. int.to_float(slider) *. 0.08
+    False -> int.to_float(slider) *. 0.5
   }
 }
 
@@ -294,14 +293,20 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     SelectDrawing(value) ->
-      case value == new_drawing {
-        True -> #(
-          model,
-          effect.from(fn(dispatch) {
-            dispatch(CreateDrawing(data.prompt_drawing_name()))
-          }),
-        )
-        False -> open_saved(model, value, True)
+      case value == model.open_name {
+        // A re-render can report the drawing that is already open. Remounting
+        // the editor for that would throw away the edit in progress.
+        True -> #(model, effect.none())
+        False ->
+          case value == new_drawing {
+            True -> #(
+              model,
+              effect.from(fn(dispatch) {
+                dispatch(CreateDrawing(data.prompt_drawing_name()))
+              }),
+            )
+            False -> open_saved(model, value, True)
+          }
       }
 
     CreateDrawing(name) -> {
@@ -332,7 +337,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     SetCode(text) -> {
       let model = remember_source(model, text)
       let #(model, draw_effect) = draw_current(model, True)
-      #(model, effect.batch([draw_effect, persist(model)]))
+      #(model, effect.batch([draw_effect, save_library(model)]))
     }
 
     SetShape(n) -> draw_current(Model(..model, shape_slider: n), False)
@@ -342,7 +347,19 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 fn draw_current(model: Model, restart: Bool) -> #(Model, Effect(Msg)) {
   case run_source(model.shape_slider, model.source) {
     Ok(paths) -> show_paths(model, paths, restart)
-    Error(msg) -> #(Model(..model, output: msg), effect.none())
+    // An edit that does not parse still has to reach the canvas, or the
+    // animation check never sees that edit.
+    Error(msg) -> #(
+      Model(..model, output: msg),
+      case restart {
+        True ->
+          effect.from(fn(_) {
+            render.reset_clock()
+            render.set_drawing([])
+          })
+        False -> effect.none()
+      },
+    )
   }
 }
 
@@ -431,7 +448,7 @@ fn load_library() -> #(List(Drawing), String) {
   }
 }
 
-fn persist(model: Model) -> Effect(Msg) {
+fn save_library(model: Model) -> Effect(Msg) {
   let payload =
     json.object([
       #("open", json.string(model.open_name)),
@@ -446,10 +463,14 @@ fn persist(model: Model) -> Effect(Msg) {
       ),
     ])
     |> json.to_string
-  effect.from(fn(_) {
-    data.storage_set(library_key, payload)
-    data.select_drawing(model.open_name)
-  })
+  effect.from(fn(_) { data.storage_set(library_key, payload) })
+}
+
+fn persist(model: Model) -> Effect(Msg) {
+  effect.batch([
+    save_library(model),
+    effect.from(fn(_) { data.select_drawing(model.open_name) }),
+  ])
 }
 
 // ── View ──────────────────────────────────────────────────────────────────
@@ -520,12 +541,13 @@ fn view_controls(model: Model) -> Element(Msg) {
       "speed-slider",
       speed_min,
       speed_max,
-      "Left is slower, 0 is normal speed, right is faster",
+      "Left plays in reverse, 0 is normal speed, right is faster",
       SetSpeed,
     ),
     html.button(
       [
         attr.class("mode-btn"),
+        attr.attribute("type", "button"),
         attr.attribute("title", "Clear the canvas and play this drawing again"),
         event.on_click(Replay),
       ],
@@ -555,6 +577,7 @@ fn play_tools(model: Model) -> Element(Msg) {
             html.button(
               [
                 attr.class(class),
+                attr.attribute("type", "button"),
                 attr.attribute("title", name),
                 attr.styles([#("background", swatch_fill(color))]),
                 event.on_click(SetPencil(color)),
@@ -585,6 +608,7 @@ fn play_tools(model: Model) -> Element(Msg) {
         html.button(
           [
             attr.class("mode-btn"),
+            attr.attribute("type", "button"),
             attr.attribute("title", "Clear the page"),
             event.on_click(ClearPlay),
           ],
@@ -624,7 +648,14 @@ fn choice(
     True -> "choice on"
     False -> "choice"
   }
-  html.button([attr.class(class), event.on_click(message)], [html.text(label)])
+  html.button(
+    [
+      attr.class(class),
+      attr.attribute("type", "button"),
+      event.on_click(message),
+    ],
+    [html.text(label)],
+  )
 }
 
 fn mode_button(
@@ -640,6 +671,7 @@ fn mode_button(
   html.button(
     [
       attr.class(class),
+      attr.attribute("type", "button"),
       attr.attribute("title", title),
       event.on_click(SetActivity(activity)),
     ],
@@ -737,6 +769,7 @@ fn view_reveal_code(model: Model) -> Element(Msg) {
       html.button(
         [
           attr.class("icon-btn reveal-code"),
+          attr.attribute("type", "button"),
           attr.attribute("title", "Show code"),
           event.on_click(ToggleCode),
         ],
