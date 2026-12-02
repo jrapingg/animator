@@ -307,39 +307,6 @@ fn starter_library() -> #(List(Drawing), String) {
   }
 }
 
-// A saved starter is replaced only when its source is still the previous
-// shipped copy, so an edit is left alone. Starters this browser has never
-// saved are appended.
-fn add_missing_starters(drawings: List(Drawing)) -> List(Drawing) {
-  let #(starters, _) = starter_library()
-  list.fold(starters, drawings, fn(acc, starter) {
-    case list.find(acc, fn(drawing) { drawing.name == starter.name }) {
-      Ok(found) ->
-        case
-          found.source == starter.source
-          || original_starter(starter.name, found.source)
-        {
-          True ->
-            list.map(acc, fn(drawing) {
-              case drawing.name == starter.name {
-                True -> starter
-                False -> drawing
-              }
-            })
-          False -> acc
-        }
-      Error(Nil) -> list.append(acc, [starter])
-    }
-  })
-}
-
-fn original_starter(name: String, source: String) -> Bool {
-  case list.find(examples.previous, fn(entry) { entry.0 == name }) {
-    Ok(entry) -> entry.1 == source
-    Error(Nil) -> False
-  }
-}
-
 fn source_named(drawings: List(Drawing), name: String) -> String {
   case list.find(drawings, fn(drawing) { drawing.name == name }) {
     Ok(drawing) -> drawing.source
@@ -368,13 +335,11 @@ fn load_library() -> #(List(Drawing), String) {
         Ok(#(drawings, open)) ->
           case drawings {
             [] -> starter_library()
-            [first, ..] -> {
-              let drawings = add_missing_starters(drawings)
+            [first, ..] ->
               case list.find(drawings, fn(drawing) { drawing.name == open }) {
                 Ok(drawing) -> #(drawings, drawing.name)
                 Error(Nil) -> #(drawings, first.name)
               }
-            }
           }
         Error(_) -> starter_library()
       }
