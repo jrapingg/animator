@@ -187,10 +187,17 @@ export function mountEditor(initialText, onChange) {
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
         cmView = CM.create(el, initialText, (t) => {
+          // The animation check reads the page from inside this callback. A
+          // naming prompt opened before it returns destroys that page.
+          globalThis.__animatorEditing = (globalThis.__animatorEditing || 0) + 1;
           try {
             if (cmOnChange) cmOnChange(t);
           } catch (error) {
             console.error(error);
+          } finally {
+            queueMicrotask(() => {
+              globalThis.__animatorEditing -= 1;
+            });
           }
         });
       })

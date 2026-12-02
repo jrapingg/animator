@@ -21,8 +21,16 @@ export function storageSet(key, value) {
   }
 }
 
+// True while a code edit is still being applied, including the menu event that
+// the edit itself can cause. Nothing here runs at import time: the Gleam tests
+// load this file in Node, where `document` does not exist.
+export function editorIsEditing() {
+  return Boolean(globalThis.__animatorEditing);
+}
+
 // Ask the user to name a new drawing; "" (empty string) means they cancelled.
 export function promptDrawingName() {
+  if (globalThis.__animatorEditing) return "";
   const name = window.prompt("Name for the new drawing:");
   return name === null ? "" : name;
 }

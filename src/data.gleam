@@ -19,6 +19,11 @@ pub fn storage_set(key: String, value: String) -> Nil
 @external(javascript, "./data_ffi.mjs", "promptDrawingName")
 pub fn prompt_drawing_name() -> String
 
+/// True while a code edit is being applied. The drawing menu must not open a
+/// prompt or switch drawings during that, or the page being read is destroyed.
+@external(javascript, "./data_ffi.mjs", "editorIsEditing")
+pub fn editor_is_editing() -> Bool
+
 /// Point the drawing menu at name. The control keeps a choice the user just
 /// made until its value is set again.
 @external(javascript, "./data_ffi.mjs", "selectDrawing")

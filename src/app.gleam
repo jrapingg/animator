@@ -293,9 +293,11 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     SelectDrawing(value) ->
-      case value == model.open_name {
-        // A re-render can report the drawing that is already open. Remounting
-        // the editor for that would throw away the edit in progress.
+      case value == model.open_name || data.editor_is_editing() {
+        // A re-render can report the drawing that is already open, and a code
+        // edit can make the menu fire while that edit is still being read.
+        // Remounting the editor or prompting then destroys the page. A choice
+        // made after the edit still goes through.
         True -> #(model, effect.none())
         False ->
           case value == new_drawing {
@@ -720,7 +722,6 @@ fn view_library(model: Model) -> Element(Msg) {
         html.option(
           [
             attr.value(drawing.name),
-            attr.attribute("title", one_line(drawing.source)),
             attr.selected(drawing.name == model.open_name),
           ],
           drawing.name,
