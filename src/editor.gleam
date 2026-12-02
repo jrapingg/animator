@@ -12,26 +12,15 @@ import lustre/event
 // ── CodeMirror FFI ──────────────────────────────────────────────────────────
 
 @external(javascript, "./editor_ffi.mjs", "mountEditor")
-fn do_mount(
-  text: String,
-  on_change: fn(String) -> Nil,
-  on_draw: fn(String) -> Nil,
-) -> Nil
+fn do_mount(text: String, on_change: fn(String) -> Nil) -> Nil
 
-/// Mount a CodeMirror editor showing text. Every edit calls on_draw immediately,
-/// then on_change once the editor has finished applying the change. Drawing has
-/// to happen first: updating the page from inside the editor's own update
-/// destroys the page the animation check is reading.
+/// Mount a CodeMirror editor showing text, routing every edit through on_change.
 /// Mounting tears down any previous editor itself, so re-mounting just calls this
 /// again — there is no separate unmount.
-pub fn mount(
-  text: String,
-  on_change: fn(String) -> msg,
-  on_draw: fn(String) -> Nil,
-) -> Effect(msg) {
-  effect.from(fn(dispatch) {
-    do_mount(text, fn(t) { dispatch(on_change(t)) }, on_draw)
-  })
+/// Mounting an editor doesn't change the animation. To animate the text in a
+/// new editor, the caller has to update the animation too.
+pub fn mount(text: String, on_change: fn(String) -> msg) -> Effect(msg) {
+  effect.from(fn(dispatch) { do_mount(text, fn(t) { dispatch(on_change(t)) }) })
 }
 
 // ── View ──────────────────────────────────────────────────────────────────────

@@ -28,16 +28,6 @@ export function editorIsEditing() {
   return Boolean(globalThis.__animatorEditing);
 }
 
-// The shape slider's current value. Read when an edit is drawn, so the drawing
-// uses the number on screen rather than the number from when the editor opened.
-export function shapeSlider() {
-  const el = globalThis.document?.querySelector?.(
-    '[data-test-id="shape-slider"]',
-  );
-  const n = el ? Number(el.value) : 10;
-  return Number.isFinite(n) ? n | 0 : 10;
-}
-
 // Ask the user to name a new drawing; "" (empty string) means they cancelled.
 export function promptDrawingName() {
   if (globalThis.__animatorEditing) return "";

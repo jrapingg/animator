@@ -24,10 +24,6 @@ pub fn prompt_drawing_name() -> String
 @external(javascript, "./data_ffi.mjs", "editorIsEditing")
 pub fn editor_is_editing() -> Bool
 
-/// The shape slider's current value, or 10 when the control is not on the page.
-@external(javascript, "./data_ffi.mjs", "shapeSlider")
-pub fn shape_slider() -> Int
-
 /// Point the drawing menu at name. The control keeps a choice the user just
 /// made until its value is set again.
 @external(javascript, "./data_ffi.mjs", "selectDrawing")

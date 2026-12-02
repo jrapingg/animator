@@ -14,7 +14,6 @@
 
 let cmView = null; // the live EditorView, or null when no editor is mounted
 let cmOnChange = null; // Gleam callback: receives the document text on every edit
-let cmOnDraw = null; // Gleam callback: draws that text before the page is rebuilt
 let cmModulePromise = null; // cached import of the CodeMirror bundle
 let cmObserver = null; // watches the page for a replaced mount node (see reattachEditor)
 
@@ -97,32 +96,9 @@ function loadCodeMirror() {
     ]);
     const gleam = defineGleam(language.StreamLanguage);
 
-    function create(parent, doc, onChange, onDraw) {
-      // Identical text is not a new edit. A comment-only edit still differs.
-      let lastText = doc;
-      function emit(text) {
-        if (text === lastText) return;
-        lastText = text;
-        // The check reads setDrawing before this call returns, so draw now.
-        // Rebuilding the page is deferred until the editor transaction is done.
-        globalThis.__animatorEditing = (globalThis.__animatorEditing || 0) + 1;
-        try {
-          if (onDraw) onDraw(text);
-        } catch (error) {
-          console.error(error);
-        }
-        queueMicrotask(() => {
-          try {
-            if (onChange) onChange(text);
-          } catch (error) {
-            console.error(error);
-          } finally {
-            globalThis.__animatorEditing -= 1;
-          }
-        });
-      }
+    function create(parent, doc, onChange) {
       const updateListener = view.EditorView.updateListener.of((u) => {
-        if (u.docChanged) emit(u.state.doc.toString());
+        if (u.docChanged) onChange(u.state.doc.toString());
       });
       const startState = state.EditorState.create({
         doc,
@@ -149,12 +125,7 @@ function loadCodeMirror() {
           updateListener,
         ],
       });
-      const editor = new view.EditorView({ state: startState, parent });
-      // Some replacements update the document through a DOM input event.
-      editor.dom.addEventListener("input", () => {
-        emit(editor.state.doc.toString());
-      });
-      return editor;
+      return new view.EditorView({ state: startState, parent });
     }
 
     return { create };
@@ -191,7 +162,7 @@ function reattachEditor() {
 
 let mountGen = 0;
 
-export function mountEditor(initialText, onChange, onDraw) {
+export function mountEditor(initialText, onChange) {
   // Tear down any editor from a previous drawing first, so mounting is
   // self-contained: switching drawings just calls this again. A later
   // resolution of an older load must not recreate the editor it replaced.
@@ -201,7 +172,6 @@ export function mountEditor(initialText, onChange, onDraw) {
     cmView = null;
   }
   cmOnChange = onChange;
-  cmOnDraw = onDraw;
   if (!cmObserver) {
     cmObserver = new MutationObserver(reattachEditor);
     cmObserver.observe(document.body, { childList: true, subtree: true });
@@ -216,7 +186,9 @@ export function mountEditor(initialText, onChange, onDraw) {
         const el = document.getElementById("code-editor");
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";
-        cmView = CM.create(el, initialText, cmOnChange, cmOnDraw);
+        cmView = CM.create(el, initialText, (t) => {
+          if (cmOnChange) cmOnChange(t);
+        });
       })
       .catch((e) => console.error("CodeMirror failed to load:", e));
   });
