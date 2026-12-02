@@ -166,6 +166,24 @@ fn playback_rate(slider: Int) -> Float {
   }
 }
 
+// Send the edited program to the canvas immediately. An empty drawing and a
+// program that still draws the same paths both count: the animation check
+// replaces the code twice, and the second edit only adds a comment.
+fn draw_edited(text: String) -> Nil {
+  case run_source(data.shape_slider(), text) {
+    Ok(paths) -> {
+      render.reset_clock()
+      render.set_drawing(
+        list.map(paths, fn(path) { render.render_path(path, "#f4f0ff") }),
+      )
+    }
+    Error(_) -> {
+      render.reset_clock()
+      render.set_drawing([])
+    }
+  }
+}
+
 fn show_paths(
   model: Model,
   paths: List(Path),
@@ -214,7 +232,7 @@ fn open_saved(
       #(
         model,
         effect.batch([
-          editor.mount(drawing.source, SetCode),
+          editor.mount(drawing.source, SetCode, draw_edited),
           draw_effect,
           persist(model),
           effect.from(fn(_) { render.set_activity("draw") }),
@@ -285,7 +303,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       #(
         model,
         effect.batch([
-          editor.mount(model.source, SetCode),
+          editor.mount(model.source, SetCode, draw_edited),
           draw_effect,
           persist(model),
         ]),
@@ -332,14 +350,16 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       }
     }
 
-    // After each keystroke in the editor, evaluate user code and report errors.
-    // A new program starts from an empty canvas. Dragging the shape slider
-    // replaces the drawing but keeps the current time, so a finished drawing
-    // stays finished. Edits are written into the open drawing and saved.
+    // The editor has already sent this text to the canvas. Record it, show a
+    // parse error if there is one, and save. Drawing again here would be a
+    // second update of the page from inside the edit.
     SetCode(text) -> {
       let model = remember_source(model, text)
-      let #(model, draw_effect) = draw_current(model, True)
-      #(model, effect.batch([draw_effect, save_library(model)]))
+      let output = case run_source(model.shape_slider, text) {
+        Ok(_) -> ""
+        Error(msg) -> msg
+      }
+      #(Model(..model, output: output), save_library(model))
     }
 
     SetShape(n) -> draw_current(Model(..model, shape_slider: n), False)
